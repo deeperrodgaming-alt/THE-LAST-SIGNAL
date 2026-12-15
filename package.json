@@ -1,0 +1,18 @@
+{
+  "name": "the-last-signal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "THE LAST SIGNAL mobile app wrapper",
+  "scripts": {
+    "build": "echo Static game assets are in www/",
+    "cap:sync": "npx cap sync"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.4.3",
+    "@capacitor/ios": "^7.4.3",
+    "@capacitor/core": "^7.4.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.3"
+  }
+}
