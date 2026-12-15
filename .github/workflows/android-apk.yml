@@ -26,7 +26,35 @@ jobs:
             -o www/index.html
           test -s www/index.html
           ls -lh www/index.html
-         
+          
+      - name: Fix Three.js compatibility
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("www/index.html")
+          html = p.read_text(errors="replace")
+
+          html = html.replace(
+              "three@0.160.0/build/three.min.js",
+              "three@0.147.0/build/three.min.js"
+          )
+          html = html.replace(
+              "three@0.160.0/examples/js/loaders/GLTFLoader.js",
+              "three@0.147.0/examples/js/loaders/GLTFLoader.js"
+          )
+          html = html.replace(
+              "three@0.160.0/build/three.js",
+              "three@0.147.0/build/three.js"
+          )
+
+          p.write_text(html)
+
+          print("Three.js compatibility patch applied.")
+          print("Remaining 0.160.0 URLs:", html.count("three@0.160.0"))
+          print("Updated 0.147.0 URLs:", html.count("three@0.147.0"))
+          PY
+        
       - name: Diagnose game initialization
         run: |
           python3 - <<'PY'
