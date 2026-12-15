@@ -56,6 +56,30 @@ jobs:
               for m in matches[:2]:
                   print(html[max(0,m.start()-180):m.end()+300][:500])
           PY
+      
+      - name: Check Three.js loader URLs
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          html = Path("www/index.html").read_text(errors="replace")
+
+          for pattern in [
+              r"THREE_CDNS\s*=\s*\[",
+              r"GLTF_LOADER_CDNS\s*=\s*\[",
+              r"function loadGLTFLoader",
+              r"function bootGame",
+              r"function startGame",
+              r"new THREE\.WebGLRenderer",
+              r"new THREE\.Scene"
+          ]:
+              print("\nCHECK:", pattern)
+              matches = list(re.finditer(pattern, html))
+              print("FOUND:", len(matches))
+              for match in matches[:1]:
+                  print(html[max(0, match.start()-150):match.start()+900])
+          PY
           
       - name: Setup Node
         uses: actions/setup-node@v4
