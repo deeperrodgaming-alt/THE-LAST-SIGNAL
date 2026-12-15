@@ -26,7 +26,37 @@ jobs:
             -o www/index.html
           test -s www/index.html
           ls -lh www/index.html
+         
+      - name: Diagnose game initialization
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
 
+          p = Path("www/index.html")
+          html = p.read_text(errors="replace")
+
+          print("GAME FILE SIZE:", p.stat().st_size)
+          print("HTML TITLE:", re.findall(r"<title[^>]*>(.*?)</title>", html, re.I)[:2])
+
+          for word in [
+              "WebGLRenderer",
+              "GLTFLoader",
+              "Loading facility",
+              "Initialising the 3D WebGL engine",
+              "renderer.render",
+              "new THREE.Scene",
+              "requestAnimationFrame",
+              "catch(",
+              "onError"
+          ]:
+              print("\n---", word, "---")
+              matches = list(re.finditer(re.escape(word), html, re.I))
+              print("Occurrences:", len(matches))
+              for m in matches[:2]:
+                  print(html[max(0,m.start()-180):m.end()+300][:500])
+          PY
+          
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
