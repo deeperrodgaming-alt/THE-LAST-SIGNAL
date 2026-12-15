@@ -7,6 +7,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,6 +17,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Download THE LAST SIGNAL game
+        run: |
+          mkdir -p www
+          curl -fL --retry 3 --retry-delay 5 \
+            "https://github.com/deeperrodgaming-alt/THE-LAST-SIGNAL/releases/download/v1.0.0/THE_LAST_SIGNAL_Mobile_v10_Standalone.html" \
+            -o www/index.html
+          test -s www/index.html
+          ls -lh www/index.html
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -28,7 +40,7 @@ jobs:
 
       - name: Install dependencies
         run: npm install
-      
+
       - name: Install TypeScript
         run: npm install --save-dev typescript
 
