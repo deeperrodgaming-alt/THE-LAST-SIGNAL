@@ -22,7 +22,7 @@ jobs:
         run: |
           mkdir -p www
           curl -fL --retry 3 --retry-delay 5 \
-            "https://github.com/deeperrodgaming-alt/THE-LAST-SIGNAL/releases/download/v1.0.0/THE_LAST_SIGNAL_Mobile_v10_Standalone.html" \
+            "https://github.com/deeperrodgaming-alt/THE-LAST-SIGNAL/releases/download/V1.0.0/THE_LAST_SIGNAL_Mobile_v10_Standalone.html" \
             -o www/index.html
           test -s www/index.html
           ls -lh www/index.html
