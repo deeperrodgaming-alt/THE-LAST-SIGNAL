@@ -1016,7 +1016,7 @@ function mpMulberry(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.im
 // ============================================================================
 // MULTIPLAYER (co-op, up to 4 players, WebRTC peer-to-peer, host-authoritative creature)
 // ============================================================================
-const MP_ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]};
+const MP_ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:global.stun.twilio.com:3478'},{urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turn:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}],iceCandidatePoolSize:2};
 const MP_COLORS=[0xc0392b,0x2e86c1,0x28b463,0xd4ac0d];
 const MP_CSS=['#e0584a','#4aa3df','#3fd07d','#e6c229'];
 const MP_PROP_SYNC=['MAIN BREAKER','LIGHT SWITCH'];
@@ -1203,17 +1203,21 @@ async function mpHostRoom(){
  mp.role='host'; mp.active=true; mp.id=0; mpPlayer(0).name=mp.name||'HOST'; mp.room=''; mpUi();
  for(let i=0;i<8;i++){
   const code=String(1000+mpRand(9000));
-  try{ mp.ws=await mpSigOpen('tls4-'+code,m=>{ if(m.type==='OFFER') mpHostIncoming(m.src,m.payload); }); mp.room=code; mpRoster(); return; }
+  try{ mp.ws=await mpSigOpen('tls4-'+code,m=>{ if(m.type==='OFFER'){ mp.reqN=(mp.reqN|0)+1; mpHostIncoming(m.src,m.payload); } }); mp.room=code; mp.reqN=0; mp.reqErr=''; mp.seen={};
+   { const w=mp.ws; w.onclose=()=>{ clearInterval(w._hb); if(mp.ws===w&&!mp.started){ mp.err='Lost connection to the matchmaking server. Leave the lobby and host again.'; mp.room=''; mpUi(); } }; }
+   mpRoster(); return; }
   catch(e){ if(e.taken) continue; mp.err=e.message; mpUi(); return; }
  }
  mp.err='Could not get a free room code, try again.'; mpUi();
 }
 async function mpHostIncoming(src,pl){
  try{
-  const id=mpFreeId(); if(!id||mp.started||!pl||!pl.sdp) return;
+  if(pl&&pl.connectionId){ mp.seen=mp.seen||{}; if(mp.seen[pl.connectionId]) return; mp.seen[pl.connectionId]=1; }
+  const id=mpFreeId(); if(!id||mp.started||!pl||!pl.sdp){ mp.reqErr=!id?'room full':mp.started?'game already started':'bad request'; return; }
   const pc=new RTCPeerConnection(MP_ICE);
   const s={id,pc,ch:null,st:null,open:false,name:'',code:'',reply:'',status:'connecting...'};
-  mp.slots.push(s); mpUi();
+  mp.slots.push(s); s.status='request received'; mpUi();
+  pc.oniceconnectionstatechange=()=>{ if(!s.open){ s.status='link '+pc.iceConnectionState; mpUi(); } };
   pc.ondatachannel=e=>{ const c=e.channel;
    if(c.label==='g'){ s.ch=c; c.onopen=()=>{ s.open=true; s.status='connected'; mpUi(); }; c.onclose=()=>mpPeerGone(s); c.onmessage=ev=>mpRecv(ev.data,s.id); }
    else{ s.st=c; c.onmessage=ev=>mpRecv(ev.data,s.id); } };
@@ -1221,7 +1225,7 @@ async function mpHostIncoming(src,pl){
   setTimeout(()=>{ if(!s.open&&!s.gone) mpPeerGone(s); },20000);
   await pc.setRemoteDescription(pl.sdp); await pc.setLocalDescription(await pc.createAnswer()); await mpIceDone(pc);
   mpSigSend(mp.ws,{type:'ANSWER',dst:src,payload:{sdp:{type:'answer',sdp:pc.localDescription.sdp},type:'data',connectionId:pl.connectionId}});
- }catch(e){ console.warn('mp incoming',e); }
+ }catch(e){ console.warn('mp incoming',e); mp.reqErr=String((e&&e.message)||e).slice(0,70); mpUi(); }
 }
 async function mpJoinRoom(code){
  mp.err=''; mp.joinStatus='';
@@ -1230,20 +1234,24 @@ async function mpJoinRoom(code){
  mp.joinStatus='contacting the room...'; mpUi();
  let pc=null, done=false;
  const ws=await mpSigOpen('tls4c-'+mpRand(1e9)+'-'+mpRand(1e9),m=>{
-  if(m.type==='ANSWER'&&m.payload&&m.payload.sdp&&pc){ pc.setRemoteDescription(m.payload.sdp).catch(e=>joinFail(e.message)); mp.joinStatus='connecting...'; mpUi(); }
+  if(m.type==='ANSWER'&&m.payload&&m.payload.sdp&&pc){ dbg.ans=1; pc.setRemoteDescription(m.payload.sdp).catch(e=>joinFail(e.message)); mp.joinStatus='connecting...'; mpUi(); }
   else if(m.type==='EXPIRE'&&!done) joinFail('No room with that code. Check the number and make sure the host is still on the hosting screen.');
  });
  function joinFail(msg){ if(done) return; done=true; mp.err=msg; mp.joinStatus=''; try{ ws.close(); }catch(e){} try{ pc&&pc.close(); }catch(e){} mp.link=null; mpUi(); }
  pc=new RTCPeerConnection(MP_ICE); mp.link={pc,ch:null,st:null};
+ const dbg={ans:0,c:{host:0,srflx:0,relay:0}};
+ pc.onicecandidate=e=>{ if(e.candidate){ const m=/ typ (\w+)/.exec(e.candidate.candidate); if(m&&dbg.c[m[1]]!==undefined) dbg.c[m[1]]++; } };
+ const dbgTxt=()=>'answer '+(dbg.ans?'received':'NOT received')+', ice '+pc.iceConnectionState+', my candidates host:'+dbg.c.host+' stun:'+dbg.c.srflx+' relay:'+dbg.c.relay;
  const ch=pc.createDataChannel('g'), st=pc.createDataChannel('s',{ordered:false,maxRetransmits:0});
  mp.link.ch=ch; mp.link.st=st;
  ch.onopen=()=>{ done=true; mp.role='client'; mp.active=true; mp.joined=true; mp.joinStatus=''; mpWrite(ch,Object.assign({t:'hello'},profPublic())); try{ ws.close(); }catch(e){} mpUi(); };
  ch.onclose=()=>{ if(mp.joined) mpHostGone(); };
  ch.onmessage=ev=>mpRecv(ev.data,0); st.onmessage=ev=>mpRecv(ev.data,0);
- pc.onconnectionstatechange=()=>{ if(pc.connectionState==='failed'||pc.connectionState==='closed'){ if(mp.joined) mpHostGone(); else joinFail('Could not connect to the host (network may block direct connections).'); } };
- setTimeout(()=>{ if(!done&&!mp.joined) joinFail('Timed out. Check the code, and that the host is still waiting.'); },20000);
+ pc.onconnectionstatechange=()=>{ if(pc.connectionState==='failed'||pc.connectionState==='closed'){ if(mp.joined) mpHostGone(); else joinFail('Could not connect to the host ['+dbgTxt()+'] (network may block direct connections).'); } };
+ setTimeout(()=>{ if(!done&&!mp.joined) joinFail('Timed out ['+dbgTxt()+']. If the answer was NOT received, the host did not get your request: check the code and that the host is on the lobby screen. If received, a firewall/network is blocking the direct link.'); },20000);
  await pc.setLocalDescription(await pc.createOffer()); await mpIceDone(pc);
- mpSigSend(ws,{type:'OFFER',dst:'tls4-'+code,payload:{sdp:{type:'offer',sdp:pc.localDescription.sdp},type:'data',connectionId:'dc_'+mpRand(1e9)}});
+ const offerMsg={type:'OFFER',dst:'tls4-'+code,payload:{sdp:{type:'offer',sdp:pc.localDescription.sdp},type:'data',connectionId:'dc_'+mpRand(1e9)}};
+ mpSigSend(ws,offerMsg); let _rt=0; const _rs=setInterval(()=>{ if(done||dbg.ans||++_rt>3){ clearInterval(_rs); return; } mpSigSend(ws,offerMsg); },5000);
 }
 function mpLeaveRoom(){ try{ if(mp.ws) mp.ws.close(); }catch(e){} mp.ws=null; mp.room=''; }
 function mpPeerGone(s){
@@ -1610,6 +1618,7 @@ function frHtml(esc){
 }
 function frAct(b){
  const id=b.id, ds=b.dataset;
+ if(id==='mpSrvB'){ frSetServer(); return true; }
  if(id==='mpFriendsB'){ mp.ui='friends'; fr.res=null; mpUi(); if(fr.user&&!fr.ws) frConnect(); else frPingAll(); return true; }
  if(id==='frBack'){ mp.ui=(mp.role==='host'&&mp.active)?'host':'menu'; mpUi(); return true; }
  if(id==='frSet'){
@@ -1655,6 +1664,21 @@ function frBind($){
 }
 setInterval(()=>{ if(fr.on) frPingAll(); },20000);
 if(fr.user) mp.name=fr.user.slice(0,12);
+try{ mp.sigUrl=localStorage.getItem('tlsSig')||''; }catch(e){}
+function frSrvLabel(){ return mp.sigUrl?'SERVER: YOUR OWN':'SERVER: DEFAULT'; }
+function frSetServer(){
+ let v=''; try{ v=window.prompt('Paste your server address (looks like https://last-signal.NAME.workers.dev). Leave empty to use the default free server.',mp.sigUrl?mp.sigUrl.replace(/^wss:/,'https:').replace(/\/\?key=ls$/,''):'')||''; }catch(e){ return; }
+ v=v.trim();
+ if(v===''){ mp.sigUrl=''; }
+ else{
+  v=v.replace(/^https?:\/\//,'').replace(/^wss?:\/\//,'').replace(/\/+$/,'');
+  if(!/^[A-Za-z0-9.-]+(:\d+)?$/.test(v)){ mp.notice='That does not look like a server address.'; mpUi(); return; }
+  mp.sigUrl='wss://'+v+'/?key=ls';
+ }
+ try{ localStorage.setItem('tlsSig',mp.sigUrl); }catch(e){}
+ mp.notice=mp.sigUrl?'Server saved. Everyone in the game must use the same server address.':'Using the default free server.';
+ frDisconnect(); fr.takenTries=0; setTimeout(frConnect,300); mpUi();
+}
 function frLockInputs(){ for(const id of ['mpName','profName']){ const e=mpEl.querySelector('#'+id); if(e){ e.readOnly=true; e.value=mp.name; e.title='Your username is permanent'; e.style.opacity='.6'; } } }
 function frAskName(){
  const ov=document.createElement('div');
@@ -1699,6 +1723,7 @@ function mpLobbyHtml(esc){
  if(mp.err) h+='<div class="mpx-st bad" style="font-size:13px;margin:6px 0">'+esc(mp.err)+'</div>';
  if(isHost){ if(mp.room) h+='<div class="mpx-sub" style="margin:0">ROOM CODE \u2014 friends press JOIN A GAME and type it</div><div class="mpx-code" style="font-size:40px;margin:2px 0 8px">'+mp.room+'</div>'; else if(!mp.err) h+='<div class="mpx-st">getting a room code...</div>'; }
  else h+='<div class="mpx-sub">Connected. Press READY when you are set; the host starts the game.</div>';
+ if(isHost) h+='<div class="mpx-sub" style="font-size:10px;margin:0 0 6px">server: '+(mp.ws&&mp.ws.readyState===1?'connected':'DISCONNECTED')+' | join requests received: '+(mp.reqN|0)+(mp.reqErr?' | issue: '+esc(mp.reqErr):'')+'</div>';
  h+='<div class="mpx-cards">';
  let n=0;
  for(let id=0;id<4;id++){
@@ -1731,6 +1756,7 @@ function mpLeaveAll(msg){
  mp.active=false; mp.role=null; mp.joined=false; mp.started=false; mp.link=null; mp.myReady=false; mp.chat=[]; mp.ui='menu'; mp.notice=msg||'';
  setTimeout(()=>{ mp.gone=false; },400); mpUi();
 }
+setInterval(()=>{ try{ if(mp.ui==='host'&&!mp.started&&mpEl.style.display!=='none') mpUi(); }catch(e){} },2000);
 function mpUi(){
  if(mpEl.style.display==='none') return;
  if(mp.started&&mp.role==='client') return;
@@ -1757,7 +1783,7 @@ function mpUi(){
   h+='<h2>CO-OP // UP TO 4 PLAYERS</h2>'+(typeof RTCPeerConnection==='undefined'?'<div class="mpx-st bad" style="font-size:13px;margin:6px 0">WebRTC is not available in this viewer. Open the downloaded file in Chrome/Edge/Firefox/Safari.</div>':'')+'<div class="mpx-sub">Peer-to-peer, no server. The host runs the creature; everyone shares file, keycard and power progress. The host gets a 4-digit room code and friends type it to join.</div>';
   if(mp.notice) h+='<div class="mpx-st bad" style="font-size:13px;margin:6px 0">'+esc(mp.notice)+'</div>';
   h+='<input id="mpName" maxlength="12" placeholder="YOUR NAME" value="'+esc(mp.name)+'">';
-  h+='<button id="mpHostB">HOST A GAME</button><button id="mpJoinB">JOIN A GAME</button><button id="mpFriendsB">FRIENDS</button><button id="mpProfB">PROFILE</button><button id="mpClose">CLOSE</button>';
+  h+='<button id="mpHostB">HOST A GAME</button><button id="mpJoinB">JOIN A GAME</button><button id="mpFriendsB">FRIENDS</button><button id="mpSrvB">'+frSrvLabel()+'</button><button id="mpProfB">PROFILE</button><button id="mpClose">CLOSE</button>';
  }else if(mp.ui==='friends'){
   h+=frHtml(esc);
  }else if(mp.ui==='host'){
